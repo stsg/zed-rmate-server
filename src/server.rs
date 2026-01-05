@@ -35,9 +35,9 @@ struct TmpFile {
     last_modified: SystemTime,
 }
 
-/// A tmp file created from an rmate request.
+/// A tmp file created from a rmate request.
 impl TmpFile {
-    /// Copies an rmate file body to a tmp file.
+    /// Copies a rmate file body to a tmp file.
     async fn with_remotefile<R>(
         remote_file: RmateFile,
         body_reader: &mut R,
@@ -45,7 +45,7 @@ impl TmpFile {
     where
         R: AsyncBufRead + Unpin,
     {
-        // Create a directory inside of `std::env::temp_dir()`
+        // Create a directory inside `std::env::temp_dir()`
         let tmp_dir = tempdir()?;
 
         // Prepare tmp file
@@ -126,19 +126,22 @@ impl TmpFile {
         if arg_new {
             args.push("--new");
         }
+
+        let mut cmd = Command::new(zed_bin);
         if neovide {
-            Command::new(zed_bin)
-                .args(paths)
-                .stdout(Stdio::piped())
-                .spawn()
-            
-        } else {
-            Command::new(zed_bin)
-                .args(args)
-                .args(paths)
-                .stdout(Stdio::piped())
-                .spawn()
+            cmd.args(paths).stdout(Stdio::piped());
+        }  else  {
+            cmd.args(args).args(paths).stdout(Stdio::piped());
         }
+
+        // Try to spawn the process and handle potential errors
+        cmd.spawn().map_err(|e| {
+            eprintln!("Failed to spawn Zed process: {}", e);
+            std::io::Error::new(
+                std::io::ErrorKind::Other,
+                format!("Failed to spawn Zed process: {}", e)
+            )
+        })
     }
 
     /// Send a local tmp file to the rmate stream.
@@ -229,14 +232,7 @@ async fn handle_connection(stream: TcpStream, zed_bin: PathBuf, neovide: bool) -
             event = rx.recv() => {
                 // We are only interested in content change and file remove events
                 match event {
-                    Some(Event {kind: EventKind::Modify(ModifyKind::Data(DataChange::Content)), paths, .. }) => {
-                        for p in paths {
-                            if let Some(file) = files.iter_mut().find(|f| { f.file_path == *p }) {
-                                info!("File {:?} changed", file.remote_file.display_name);
-                                file.send_file(&mut conn).await?;
-                            }
-                        }
-                    }
+                    Some(Event {kind: EventKind::Modify(ModifyKind::Data(DataChange::Content)), paths, .. }) |
                     Some(Event {kind: EventKind::Access(AccessKind::Close(AccessMode::Write)), paths, .. }) => {
                         for p in paths {
                             if let Some(file) = files.iter_mut().find(|f| { f.file_path == *p }) {
@@ -272,7 +268,7 @@ async fn handle_connection(stream: TcpStream, zed_bin: PathBuf, neovide: bool) -
                 }
                 break;
             }
-        };
+        }
     }
 
     // On Zed close or remote connection close remove the tmp file
